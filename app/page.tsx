@@ -12,6 +12,10 @@ export default function Home() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [statusText, setStatusText] = useState('');
+  const [traces, setTraces] = useState<{toolName: string, args: object}[]>([]);
+  const [steps, setSteps] = useState<string[]>([]);
+  const [messageSteps, setMessageSteps] = useState<Record<number, string[]>>({});
   const [report, setReport] = useState('');
   const [reportLoading, setReportLoading] = useState(false);
   const [showReport, setShowReport] = useState(false);
@@ -23,18 +27,60 @@ export default function Home() {
     setMessages(newMessages);
     setInput('');
     setLoading(true);
+    setStatusText('');
+    setTraces([]);
+    setSteps([]);
+
+    let currentSteps: string[] = [];
+
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: newMessages }),
       });
-      const data = await response.json();
-      setMessages([...newMessages, { role: 'assistant', content: data.content }]);
+
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        const chunk = decoder.decode(value);
+        const lines = chunk.split('\n');
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+
+            if (event.type === 'step') {
+              currentSteps = [...currentSteps, event.text];
+              setSteps(currentSteps);
+            } else if (event.type === 'status') {
+              setStatusText(event.text);
+            } else if (event.type === 'trace') {
+              setTraces(prev => [...prev, { toolName: event.toolName, args: event.args }]);
+            } else if (event.type === 'done') {
+              setMessages(prev => {
+                const newIndex = prev.length;
+                setMessageSteps(ms => ({ ...ms, [newIndex]: currentSteps }));
+                return [...prev, { role: 'assistant', content: event.text }];
+              });
+              setStatusText('');
+            } else if (event.type === 'error') {
+              setMessages(prev => [...prev, { role: 'assistant', content: event.text }]);
+              setStatusText('');
+            }
+          } catch {}
+        }
+      }
     } catch (error) {
       console.error('Error:', error);
     } finally {
       setLoading(false);
+      setTraces([]);
     }
   }
 
@@ -277,6 +323,21 @@ export default function Home() {
           font-weight: 400;
           box-shadow: 0 1px 6px rgba(0,0,0,0.06);
           display: inline-block;
+          min-width: 200px;
+        }
+
+        .trace-steps {
+          margin-top: 8px;
+          padding-left: 2px;
+        }
+
+        .trace-step {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          margin-bottom: 4px;
+          font-size: 11px;
+          color: #C7C7CC;
         }
 
         .input-area {
@@ -357,7 +418,8 @@ export default function Home() {
           <div className="header-left">
             <p className="eyebrow">Personal Training Intelligence</p>
             <h1 className="title">
-              <span className="title-light">Running Coach </span>
+              <span className="title-light">Running </span>
+              <span className="title-medium">Coach</span>
             </h1>
           </div>
           <button
@@ -401,11 +463,46 @@ export default function Home() {
               <div className="bubble">
                 <ReactMarkdown>{message.content}</ReactMarkdown>
               </div>
+              {message.role === 'assistant' && messageSteps[i] && messageSteps[i].length > 0 && (
+                <div className="trace-steps">
+                  {messageSteps[i].map((s, j) => (
+                    <div key={j} className="trace-step">
+                      <span>✓</span>
+                      <span>{s}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
           {loading && (
             <div className="message message-assistant">
-              <div className="thinking">Thinking...</div>
+              <div className="thinking">
+                {steps.length > 0 ? (
+                  <div>
+                    {steps.map((s, i) => (
+                      <div key={i} style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        marginBottom: 6,
+                        opacity: i === steps.length - 1 ? 1 : 0.4,
+                        fontSize: i === steps.length - 1 ? 13 : 12,
+                        transition: 'opacity 0.3s',
+                      }}>
+                        <span style={{ color: i === steps.length - 1 ? '#1C1C1E' : '#C7C7CC' }}>
+                          {i === steps.length - 1 ? '→' : '✓'}
+                        </span>
+                        <span style={{ fontStyle: 'normal', color: i === steps.length - 1 ? '#8E8E93' : '#C7C7CC' }}>
+                          {s}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  statusText || 'Thinking...'
+                )}
+              </div>
             </div>
           )}
         </div>

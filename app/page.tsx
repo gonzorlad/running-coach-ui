@@ -418,8 +418,7 @@ export default function Home() {
           <div className="header-left">
             <p className="eyebrow">Personal Training Intelligence</p>
             <h1 className="title">
-              <span className="title-light">Running </span>
-              <span className="title-medium">Coach</span>
+              <span className="title-light">Running Coach </span>
             </h1>
           </div>
           <button
